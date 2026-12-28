@@ -17,11 +17,11 @@ rtmpAddress: :1935
 # Em produção pela internet, monte os certificados com docker-compose.rtmps.yml,
 # troque para "optional" (ou "strict" quando todos usarem RTMPS) e descomente
 # as linhas abaixo com o caminho real do privkey.pem / fullchain.pem.
-rtmpEncryption: "no"
-# rtmpEncryption: optional
-# rtmpsAddress: :1936
-# rtmpServerKey: /certs/letsencrypt/live/rtmps-wildcard/privkey.pem
-# rtmpServerCert: /certs/letsencrypt/live/rtmps-wildcard/fullchain.pem
+# rtmpEncryption: "no"
+rtmpEncryption: strict
+rtmpsAddress: :1936
+rtmpServerKey: /certs/letsencrypt/live/rtmps-wildcard/privkey.pem
+rtmpServerCert: /certs/letsencrypt/live/rtmps-wildcard/fullchain.pem
 
 hls: true
 hlsAddress: :8888
