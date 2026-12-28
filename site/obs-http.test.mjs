@@ -445,3 +445,56 @@ test("share e stop exigem sessão de conta e usam a sala escolhida", async () =>
     server.close();
   }
 });
+
+test("acesso por domínio público na LAN (Split DNS/NPM) devolve RTMPS_HOST no login e no publish-token", async () => {
+  const server = await listen();
+  try {
+    const askWithHeaders = (target, headers, body) => new Promise((resolve, reject) => {
+      const { port } = server.address();
+      const raw = JSON.stringify(body);
+      const req = http.request({
+        hostname: "127.0.0.1",
+        port,
+        method: "POST",
+        path: target,
+        headers: {
+          "content-type": "application/json",
+          "content-length": Buffer.byteLength(raw),
+          ...headers,
+        },
+      }, (res) => {
+        const chunks = [];
+        res.on("data", (chunk) => chunks.push(chunk));
+        res.on("end", () => resolve({ status: res.statusCode, json: JSON.parse(Buffer.concat(chunks).toString("utf8")) }));
+      });
+      req.on("error", reject);
+      req.end(raw);
+    });
+
+    // IP privado + Host privado (127.0.0.1) -> RTMP local (rtmpsHost vazio).
+    const localLogin = await askWithHeaders("/api/login", {}, { user: "ana", password: "senha-da-ana" });
+    assert.equal(localLogin.status, 200);
+    assert.equal(localLogin.json.rtmpsHost, "");
+
+    // IP privado (LAN via NPM/Split DNS) + Host público -> devolve RTMPS_HOST!
+    const splitLogin = await askWithHeaders(
+      "/api/login",
+      { host: "live.example.com", "x-forwarded-for": "192.168.1.50" },
+      { user: "ana", password: "senha-da-ana" },
+    );
+    assert.equal(splitLogin.status, 200);
+    assert.equal(splitLogin.json.rtmpsHost, "spartanlive.example.com");
+    assert.equal(splitLogin.json.rtmpsPort, 1936);
+
+    const splitToken = await askWithHeaders(
+      "/api/publisher/publish-token",
+      { host: "live.example.com", "x-forwarded-for": "192.168.1.50" },
+      { user: "ana", password: "senha-da-ana", room: "principal" },
+    );
+    assert.equal(splitToken.status, 200);
+    assert.equal(splitToken.json.rtmpsHost, "spartanlive.example.com");
+    assert.equal(splitToken.json.rtmpsPort, 1936);
+  } finally {
+    server.close();
+  }
+});

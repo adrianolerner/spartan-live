@@ -480,6 +480,6 @@ cd site
 node --test
 ```
 
-Os testes do site sobem um servidor de verdade numa porta livre, com `users.json` e `guest.json` numa pasta temporária, e não tocam no volume do Docker. As suítes cobrem contas, salas, OBS (geração/revogação da chave, as duas opções de URL, caminho da conta, sala permitida e compartilhamento) e segurança (`security-http.test.mjs`: bloqueio de proxy em `/api/mtx-auth`, rate-limit por `body.ip` e bloqueio após 8 falhas nas rotas do publicador). Hoje são **134 testes do site** e **68 do programa**.
+Os testes do site sobem um servidor de verdade numa porta livre, com `users.json` e `guest.json` numa pasta temporária, e não tocam no volume do Docker. As suítes cobrem contas, salas, OBS (geração/revogação da chave, as duas opções de URL, caminho da conta, sala permitida e compartilhamento) e segurança (`security-http.test.mjs`: bloqueio de proxy em `/api/mtx-auth`, rate-limit por `body.ip` e bloqueio após 8 falhas nas rotas do publicador). Hoje são **135 testes do site** e **68 do programa**.
 
 Os testes do programa trocam o `log_path` para uma pasta temporária, apagada no fim: o `spartan.log` de `%APPDATA%\SpartanLive` fica intocado, sem as recusas 401/429/500 e os avisos de captura parada que a suíte provoca de propósito.

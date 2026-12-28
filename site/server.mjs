@@ -1046,7 +1046,7 @@ async function handleLogin(req, res) {
   const rooms = roomsForSession(sessionLike, roomsStore);
   const explicitRoom = body.room ? resolveRoomInput(body.room, roomsStore, false) : null;
   const roomAllowed = body.room ? Boolean(explicitRoom && roomAllows(sessionLike, explicitRoom)) : true;
-  const rtmpsHost = isPrivateClientAddress(ip) ? "" : String(process.env.RTMPS_HOST || "").trim();
+  const rtmpsHost = resolvedRtmpsHost(req, ip);
   const rtmpsPort = Number(process.env.RTMPS_PORT) || 1936;
   sendJson(res, 200, {
     ok: true,
@@ -1792,9 +1792,7 @@ async function handlePublishToken(req, res) {
   }
   fails.delete(ip);
   const made = signPublishToken(ctx.account, ctx.room);
-  // Quem está na LAN publica por RTMP local com o token; quem vem de fora
-  // recebe o host RTMPS. Assim o PC de casa funciona mesmo sem hairpin.
-  const rtmpsHost = isPrivateClientAddress(ip) ? "" : String(process.env.RTMPS_HOST || "").trim();
+  const rtmpsHost = resolvedRtmpsHost(req, ip);
   const rtmpsPort = Number(process.env.RTMPS_PORT) || 1936;
   sendJson(res, 200, {
     ok: true,
@@ -1951,6 +1949,17 @@ function obsRequestHost(req) {
 function obsHostIsPrivate(host) {
   const text = String(host || "").toLowerCase();
   return !text || text === "localhost" || !text.includes(".") || isPrivateClientAddress(text);
+}
+
+// Só omite RTMPS quando o cliente está na LAN E acessou por IP/host privado
+// (ex.: 192.168.1.7:8097 -> RTMP 1935 local). Se acessou pelo domínio público
+// (inclusive via Split DNS / NPM na LAN), devolve RTMPS_HOST para não cair em
+// rtmp://<dominio>:1935 (que falha atrás de proxy/Cloudflare ou com strict).
+function resolvedRtmpsHost(req, ip) {
+  const configured = String(process.env.RTMPS_HOST || "").trim();
+  if (!configured) return "";
+  if (isPrivateClientAddress(ip) && obsHostIsPrivate(obsRequestHost(req))) return "";
+  return configured;
 }
 
 function obsPresetEntries(room, account, key, scheme, host, port) {
