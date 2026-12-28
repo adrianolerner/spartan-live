@@ -54,7 +54,7 @@ sudo usermod -aG docker "$USER"
 Entra de novo na sessão para o grupo `docker` valer.
 
 ```sh
-git clone https://github.com/wilbresley/spartan-live.git
+git clone https://github.com/adrianolerner/spartan-live.git
 cd spartan-live
 chmod +x *.sh
 ./instalar.sh
@@ -84,7 +84,7 @@ Se a pasta do servidor foi copiada do PC em vez de clonada, não existe `.git` e
 ```sh
 cd /home/usuario/docker/spartan-live
 git init -b main
-git remote add origin https://github.com/wilbresley/spartan-live.git
+git remote add origin https://github.com/adrianolerner/spartan-live.git
 git fetch origin
 git reset --hard origin/main
 git branch --set-upstream-to=origin/main main

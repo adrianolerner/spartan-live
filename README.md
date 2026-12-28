@@ -75,7 +75,7 @@ Configurações recomendadas de bitrate, keyframe, OBS e diagnóstico estão na
 No servidor Linux (Debian/Ubuntu com Docker e `docker compose`):
 
 ```sh
-git clone https://github.com/wilbresley/spartan-live.git
+git clone https://github.com/adrianolerner/spartan-live.git
 cd spartan-live
 chmod +x *.sh
 ./instalar.sh

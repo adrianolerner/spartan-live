@@ -338,12 +338,41 @@ export function sessionPasswordStamp(user = adminName()) {
 // Memória de tentativas por IP: poda quem errou uma vez e nunca mais voltou.
 const FAILS_KEEP_MS = 10 * 60 * 1000;
 
-function pruneFails(now = Date.now()) {
-  if (fails.size <= 500) return;
-  for (const [ip, state] of fails) {
+function pruneFailMap(book, now = Date.now()) {
+  if (book.size <= 500) return;
+  for (const [ip, state] of book) {
     const last = Number(state?.at || 0);
-    if (now >= Number(state?.until || 0) && now - last > FAILS_KEEP_MS) fails.delete(ip);
+    if (now >= Number(state?.until || 0) && now - last > FAILS_KEEP_MS) book.delete(ip);
   }
+}
+
+function pruneFails(now = Date.now()) {
+  pruneFailMap(fails, now);
+}
+
+function requirePublisherContext(req, res, body, name) {
+  const ip = clientIp(req);
+  const now = Date.now();
+  pruneFails(now);
+  const state = fails.get(ip) || { count: 0, until: 0, at: 0 };
+  state.at = now;
+  if (now < state.until) {
+    sendJson(res, 429, { error: "Espera um pouco e tenta de novo." });
+    return null;
+  }
+  const ctx = publisherContext(body, name);
+  if (!ctx) {
+    state.count += 1;
+    if (state.count >= 8) {
+      state.until = now + 5 * 60 * 1000;
+      state.count = 0;
+    }
+    fails.set(ip, state);
+    sendJson(res, 401, { error: "nao autorizado" });
+    return null;
+  }
+  fails.delete(ip);
+  return ctx;
 }
 
 // guest.json é lido em quase todo pedido. Guarda o último conteúdo e só relê quando o
@@ -1277,11 +1306,8 @@ async function handleThumb(req, res) {
   const password = String(req.headers["x-spartan-password"] || "");
   const name = String(req.headers["x-spartan-name"] || "");
   const room = String(req.headers["x-spartan-room"] || "");
-  const ctx = publisherContext({ user, password, room }, name);
-  if (!ctx) {
-    sendJson(res, 401, { error: "nao autorizado" });
-    return;
-  }
+  const ctx = requirePublisherContext(req, res, { user, password, room }, name);
+  if (!ctx) return;
   const mark = stoppedUntil.get(ctx.fullPath);
   const until = typeof mark === "number" ? mark : mark?.until;
   if (until && until > Date.now()) {
@@ -1299,11 +1325,8 @@ async function handleThumb(req, res) {
 async function handleStop(req, res) {
   const body = await readJson(req);
   const name = String(body.name || "");
-  const ctx = publisherContext(body, name);
-  if (!ctx) {
-    sendJson(res, 401, { error: "nao autorizado" });
-    return;
-  }
+  const ctx = requirePublisherContext(req, res, body, name);
+  if (!ctx) return;
   const at = Date.now();
   stoppedUntil.set(ctx.fullPath, { at, until: at + 2 * 60 * 1000 });
   deleteThumb(ctx.fullPath);
@@ -1337,11 +1360,8 @@ export function collectSwitchKinds(marks) {
 async function handleSwitch(req, res) {
   const body = await readJson(req);
   const name = String(body.name || "");
-  const ctx = publisherContext(body, name);
-  if (!ctx) {
-    sendJson(res, 401, { error: "nao autorizado" });
-    return;
-  }
+  const ctx = requirePublisherContext(req, res, body, name);
+  if (!ctx) return;
   const at = Date.now();
   const kind = body.kind === "quality" ? "quality" : "screen";
   switchingUntil.set(ctx.fullPath, { at, until: at + 20000, kind });
@@ -1351,11 +1371,8 @@ async function handleSwitch(req, res) {
 async function handleClaim(req, res) {
   const body = await readJson(req);
   const name = String(body.name || "");
-  const ctx = publisherContext(body, name);
-  if (!ctx) {
-    sendJson(res, 401, { error: "nao autorizado" });
-    return;
-  }
+  const ctx = requirePublisherContext(req, res, body, name);
+  if (!ctx) return;
   stoppedUntil.delete(ctx.fullPath);
   await kickPath(ctx.fullPath);
   sendJson(res, 200, { ok: true });
@@ -1805,11 +1822,12 @@ async function handleMtxAuth(req, res, url) {
     sendJson(res, 503, { error: "auth do motor não configurada" });
     return;
   }
-  const ip = clientIp(req);
-  const state = mtxFails.get(ip) || { count: 0, until: 0, at: 0 };
-  state.at = Date.now();
-  if (Date.now() < state.until) {
-    sendJson(res, 429, { error: "muitas tentativas" });
+  // O MediaMTX fala direto com o site pela rede privada do Docker, nunca via
+  // proxy reverso público. Recusar X-Forwarded-For e IPs públicos evita que a
+  // rota seja atingida pela internet mesmo que o proxy encaminhe tudo para cá.
+  const directIp = normalizeIp(req.socket.remoteAddress);
+  if (req.headers["x-forwarded-for"] || !isPrivateClientAddress(directIp)) {
+    sendJson(res, 403, { error: "nao autorizado" });
     return;
   }
   if (!mtxSecretOk(url.searchParams.get("secret"))) {
@@ -1827,7 +1845,21 @@ async function handleMtxAuth(req, res, url) {
   let publishedObs = null;
   let authUser = user;
 
+  // Rate-limit apenas para publicação e indexado pelo IP real do cliente RTMP
+  // (body.ip enviado pelo MediaMTX), nunca pelo IP do container MediaMTX — senão
+  // 20 falhas externas derrubariam outros transmissores e as leituras internas.
+  let publishIp = "";
+  let publishState = null;
   if (action === "publish") {
+    const now = Date.now();
+    pruneFailMap(mtxFails, now);
+    publishIp = normalizeIp(body.ip || "") || directIp || "local";
+    publishState = mtxFails.get(publishIp) || { count: 0, until: 0, at: 0 };
+    publishState.at = now;
+    if (now < publishState.until) {
+      sendJson(res, 429, { error: "muitas tentativas" });
+      return;
+    }
     // Primeiro tenta a chave de OBS (token na query) e, se não for, o token curto
     // do .exe novo; por último, a senha do .exe antigo. O caminho
     // <sala>/<apelido> manda na conta e na sala.
@@ -1884,16 +1916,18 @@ async function handleMtxAuth(req, res, url) {
   }
 
   if (!allowed) {
-    state.count += 1;
-    if (state.count >= 20) {
-      state.until = Date.now() + 60 * 1000;
-      state.count = 0;
+    if (publishState) {
+      publishState.count += 1;
+      if (publishState.count >= 20) {
+        publishState.until = Date.now() + 60 * 1000;
+        publishState.count = 0;
+      }
+      mtxFails.set(publishIp, publishState);
     }
-    mtxFails.set(ip, state);
     sendJson(res, 401, { error: "nao autorizado" });
     return;
   }
-  mtxFails.delete(ip);
+  if (publishIp) mtxFails.delete(publishIp);
   if (action === "publish" && publishedPath) {
     ensureObsSessionsLoaded();
     const had = obsSessions.has(publishedPath);
@@ -1909,7 +1943,8 @@ async function handleMtxAuth(req, res, url) {
 }
 
 function obsRequestHost(req) {
-  const raw = String(req.headers["x-forwarded-host"] || req.headers.host || "").split(",")[0].trim();
+  const forwarded = trustedProxy(req.socket.remoteAddress) ? req.headers["x-forwarded-host"] : "";
+  const raw = String(forwarded || req.headers.host || "").split(",")[0].trim();
   return raw.replace(/:\d+$/, "");
 }
 
@@ -2374,11 +2409,8 @@ async function handle(req, res) {
   if (req.method === "POST" && pathname === "/api/viewers") {
     const body = await readJson(req);
     const name = String(body.name || "");
-    const ctx = publisherContext(body, name);
-    if (!ctx) {
-      sendJson(res, 401, { error: "nao autorizado" });
-      return;
-    }
+    const ctx = requirePublisherContext(req, res, body, name);
+    if (!ctx) return;
     sendJson(res, 200, {
       ok: true,
       viewers: countViewers(viewersByStream, ctx.fullPath),
@@ -2392,11 +2424,8 @@ async function handle(req, res) {
   if (req.method === "POST" && pathname === "/api/share") {
     const body = await readJson(req);
     const name = String(body.name || "");
-    const ctx = publisherContext(body, name);
-    if (!ctx) {
-      sendJson(res, 401, { error: "nao autorizado" });
-      return;
-    }
+    const ctx = requirePublisherContext(req, res, body, name);
+    if (!ctx) return;
     // accessId 2 = temporário; accessId 3 = permanente
     const allowTemp = pickShareFlag(body, ["allowTemp", "guestsTemp", "temporary", "temp", "guests"]);
     const allowPerm = pickShareFlag(body, ["allowPerm", "guestsPerm", "permanent", "perm"]);

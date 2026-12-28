@@ -1,0 +1,19 @@
+# Overlay para ativar RTMPS (porta 1936) em produção com certificado wildcard
+# emitido via DNS-01 (Cloudflare) sem precisar da porta 80/443.
+#
+# Uso:
+#   1. Emissão inicial: CERT_DOMAIN="*.exemplo.com" ./scripts/certbot-dns01.sh issue
+#   2. Subida em produção:
+#      docker compose -f docker-compose.yml -f docker-compose.rtmps.yml up -d
+#   3. Renovação no cron (1x/dia): ./scripts/certbot-dns01.sh renew
+services:
+  spartan-live-motor:
+    volumes:
+      - ${CERTS_DIR:-./certs/letsencrypt}:/certs/letsencrypt:ro
+
+  certbot:
+    image: certbot/dns-cloudflare:latest
+    profiles: ["certbot"]
+    volumes:
+      - ${CERTS_DIR:-./certs/letsencrypt}:/etc/letsencrypt
+      - ./certs/cloudflare.ini:/cloudflare.ini:ro

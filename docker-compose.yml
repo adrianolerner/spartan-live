@@ -10,7 +10,6 @@ services:
       - "1936:1936"
     volumes:
       - ./motor/mediamtx.yml:/mediamtx.yml:ro
-      - npm_letsencrypt:/certs/letsencrypt:ro
     # O MediaMTX aceita qualquer parâmetro do mediamtx.yml por variável
     # MTX_<PARAMETRO>. Como authHTTPAddress fica vazio no arquivo, o endereço
     # (com o segredo) vem daqui, do .env. É a única variável que este
@@ -25,7 +24,7 @@ services:
 
   spartan-live-site:
     build: ./site
-    image: spartan-live-site:latest
+    image: ${SITE_IMAGE:-albiesek/spartan-live:latest}
     container_name: spartan-live-site
     restart: unless-stopped
     depends_on:
@@ -52,5 +51,3 @@ services:
 
 volumes:
   spartan-viewer:
-  npm_letsencrypt:
-    external: true
