@@ -33,10 +33,13 @@ docker push albiesek/spartan-live:latest
    - `live.exemplo.com` → seu IP público (**Proxied / nuvem laranja**).
    - `ing-<aleatorio>.exemplo.com` → seu IP público (**DNS-only / nuvem cinza**).
 2. **NPM (Nginx Proxy Manager)**:
-   - Crie o Proxy Host `live.exemplo.com` → `http://IP-DO-DOCKER:8097` usando seu certificado wildcard `*.exemplo.com`, com *Force SSL* e na aba **Advanced**:
+   - Crie o Proxy Host `live.exemplo.com` → `http://IP-DO-DOCKER:8097` usando seu certificado wildcard `*.exemplo.com`, com *Force SSL*, **Cache Assets desligado** e na aba **Advanced**:
      ```nginx
      proxy_buffering off;
+     proxy_request_buffering off;
      proxy_read_timeout 3600s;
+     proxy_send_timeout 3600s;
+     client_max_body_size 2m;
      ```
 3. **Roteador / Firewall (ex.: MikroTik)**:
    - Porta `443` continua apontando para o NPM.

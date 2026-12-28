@@ -1,6 +1,7 @@
 .env
 .codegraph/
 .cursor/
+backups/
 certs/
 motor/mediamtx.yml
 publisher/publish.json

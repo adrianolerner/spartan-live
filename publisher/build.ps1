@@ -29,7 +29,9 @@ if (Test-Path "ffmpeg\LICENSE.txt") {
   $extra += "ffmpeg\LICENSE.txt;."
 }
 & $venvPy -m PyInstaller --noconfirm --onefile --windowed --name SpartanLive --icon "..\assets\Spartan-Live.ico" --add-data "..\assets\Spartan-Live.ico;." --add-data "..\assets\Spartan-Live-ON.ico;." --add-data "..\assets\aguardando-nova-tela.jpg;." --add-binary "ffmpeg\ffmpeg.exe;." --add-data "publish.json;." @extra --collect-all pyaudiowpatch --collect-all soxr --distpath dist --workpath build spartan_live.py
+if ($LASTEXITCODE -ne 0) { throw "PyInstaller falhou." }
 & $venvPy stamp_icon.py "dist\SpartanLive.exe" "..\assets\Spartan-Live.ico"
+if ($LASTEXITCODE -ne 0) { throw "stamp_icon falhou." }
 
 Write-Host "Pronto: dist\SpartanLive.exe"
 
