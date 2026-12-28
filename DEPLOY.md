@@ -107,6 +107,7 @@ chmod 600 .env motor/mediamtx.yml
    rtmpServerKey: /certs/letsencrypt/live/rtmps-wildcard/privkey.pem
    rtmpServerCert: /certs/letsencrypt/live/rtmps-wildcard/fullchain.pem
    ```
+   *(Opcional para servidores com pouca RAM/CPU, ex.: 3–4 GB e 2 núcleos: ajuste `hlsPartDuration: 200ms`, `hlsSegmentCount: 45` em `motor/mediamtx.yml` e defina `MTX_GOMEMLIMIT=1400MiB` no `.env`.)*
 4. Agende a renovação automática no `crontab -e` (todo dia às 04:00 — só reinicia o motor se o cert realmente renovar, salvando o log dentro de `certs/`):
    ```cron
    0 4 * * * /caminho/spartan-live/scripts/certbot-dns01.sh renew >> /caminho/spartan-live/certs/certbot.log 2>&1

@@ -16,6 +16,7 @@ services:
     # container recebe: o restante do .env é do site.
     environment:
       - "MTX_AUTHHTTPADDRESS=http://spartan-live-site:8080/api/mtx-auth?secret=${MTX_AUTH_SECRET:?defina MTX_AUTH_SECRET no .env}"
+      - "GOMEMLIMIT=${MTX_GOMEMLIMIT:-}"
     logging:
       driver: json-file
       options:
