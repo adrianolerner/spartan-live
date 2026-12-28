@@ -40,7 +40,7 @@ O fluxo é: captura da tela, codificação H.264, MPEG-TS local, mux com AAC e e
 
 - Debian ou Ubuntu, com Docker e o plugin `docker compose`.
 - Windows 10 ou 11, 64 bits, para gerar e rodar o programa.
-- Python 3.12 na máquina que gera o executável (NumPy 2.x, PySide6 6.12).
+- Python 3.14 (64 bits) na máquina que gera o executável (NumPy 2.5, PySide6 6.12, PyInstaller 6.22).
 - Imagem do site: Node 26 Alpine. Player HLS: hls.js 1.7.x em `site/public/hls.min.js`.
 
 ## Servidor
@@ -72,12 +72,21 @@ O endereço local sai no final: `http://IP-DESTA-MAQUINA:8097`.
 
 O container do site tem `healthcheck` no `docker-compose.yml`: `docker compose ps` mostra `healthy` enquanto o `GET /health` responder 200. O corpo é `{"ok":true,"motor":true|false}` — o código de status é do site (a página continua servindo com o motor fora do ar de propósito), e `motor` conta se a API do MediaMTX respondeu, com cache de 3 segundos.
 
-Atualizar a página sem apagar o login (a pasta precisa ter sido clonada, com `.git`):
+Atualizar a página sem apagar o login (build local com `.git`, ou baixando a imagem pronta do Docker Hub quando `SITE_IMAGE` estiver configurado no `.env`):
 
 ```sh
 git pull
 docker compose up -d --build spartan-live-site
 ```
+
+Com imagem pronta no Docker Hub (`SITE_IMAGE=albiesek/spartan-live:latest` no `.env`) e overlay RTMPS:
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.rtmps.yml pull spartan-live-site
+docker compose -f docker-compose.yml -f docker-compose.rtmps.yml up -d spartan-live-site
+```
+
+O `docker-compose.yml` base sobe sem depender de volumes externos de certificado (ideal para testes locais ou LAN). Para produção com RTMPS, use o overlay `docker-compose.rtmps.yml` descrito em [DEPLOY.md](../DEPLOY.md).
 
 Se a pasta do servidor foi copiada do PC em vez de clonada, não existe `.git` e o `git pull` responde `not a git repository`. Uma vez só, transforma a pasta em clone mantendo o que é local:
 
@@ -124,7 +133,7 @@ Studio na seção [OBS Studio](#obs-studio).
 Na pasta do projeto, no PowerShell:
 
 ```powershell
-winget install --id Python.Python.3.12 -e
+winget install --id Python.Python.3.14 -e
 New-Item -ItemType Directory -Force publisher\ffmpeg | Out-Null
 Invoke-WebRequest -Uri "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip" -OutFile "$env:TEMP\ffmpeg-gpl.zip"
 Expand-Archive -Force "$env:TEMP\ffmpeg-gpl.zip" "$env:TEMP\ffmpeg-gpl"
@@ -133,7 +142,7 @@ cd publisher
 .\build.ps1
 ```
 
-`build.ps1` instala o empacotador e o PySide6, gera `publisher\dist\SpartanLive.exe`, grava o ícone do projeto e tenta atualizar `C:\POGRAMAS\SpartanLive.exe`. Se esse arquivo estiver travado porque o programa está aberto, o script encerra **somente** o processo `SpartanLive`, espera ele sair e tenta a cópia por alguns segundos; se ainda assim falhar, ele para com erro. O `publish.json` entra no executável só com host e porta: o apelido e a senha são da conta de quem transmite. O campo de servidor sai vazio.
+`build.ps1` cria e usa um ambiente virtual isolado em `publisher\.venv`, instala as dependências pinadas em `requirements.txt` (incluindo PyInstaller, PySide6 e Pillow), gera `publisher\dist\SpartanLive.exe`, grava o ícone do projeto e tenta atualizar `C:\POGRAMAS\SpartanLive.exe`. Se esse arquivo estiver travado porque o programa está aberto, o script encerra **somente** o processo `SpartanLive`, espera ele sair e tenta a cópia por alguns segundos; se ainda assim falhar, ele para com erro. O `publish.json` entra no executável só com host e porta: o apelido e a senha são da conta de quem transmite. O campo de servidor sai vazio.
 
 `make_icon.py` regrava `assets\Spartan-Live.ico`. O build usa o ícone que já está no repositório.
 
@@ -270,15 +279,15 @@ Cada card do grid tem um botão **Mover** (⋮⋮) no canto superior esquerdo, s
 
 ## RTMPS (transmitir de fora)
 
-Como os amigos transmitem pela internet, use **RTMPS** na **1936**. A 443 continua aberta para eles assistirem; a 1935 fica só durante a transição do `.exe` antigo.
+Como os amigos transmitem pela internet, use **RTMPS** na **1936**. A 443 continua aberta para eles assistirem; a 1935 nunca deve ser exposta para a internet.
 
-- `.env`: `RTMPS_HOST=spartanlive.example.com` e `RTMPS_PORT=1936`.
-- O motor monta o volume `npm_letsencrypt` e usa `rtmpEncryption: optional` (ou `strict` depois), `rtmpsAddress: :1936` e `rtmpServerKey`/`rtmpServerCert` do certificado do NPM (o `npm-N` mostrado no painel; hoje `npm-3`).
-- Libere **TCP 1936** no firewall e no port-forward do roteador. A 1935 fecha para a internet quando todos os transmissores estiverem no `.exe` novo.
+- `.env`: `RTMPS_HOST=ing-<aleatorio>.example.com` (subdomínio DNS-only se o site estiver atrás da nuvem laranja da Cloudflare) e `RTMPS_PORT=1936`.
+- O overlay `docker-compose.rtmps.yml` monta `./certs/letsencrypt` em `/certs/letsencrypt:ro` no motor e traz o serviço `certbot` (`certbot/dns-cloudflare`) para emitir/renovar o certificado wildcard (`*.example.com`) via **DNS-01** sem precisar das portas 80/443 no host do motor (veja [`scripts/certbot-dns01.sh`](../scripts/certbot-dns01.sh) e [`DEPLOY.md`](../DEPLOY.md)).
+- Em `motor/mediamtx.yml`, use `rtmpEncryption: strict` (somente RTMPS `:1936`, mais seguro) ou `optional` (mantém `:1935` só na LAN) apontando `rtmpServerKey`/`rtmpServerCert` para `/certs/letsencrypt/live/rtmps-wildcard/{privkey,fullchain}.pem`.
+- Libere **TCP 1936** no firewall e no port-forward do roteador. Mantenha a 1935 e a 8097 fechadas para a internet.
 - O `.exe` novo recebe o endereço RTMPS no login e usa um **token curto de publicação**; a senha não entra no comando do `ffmpeg`. O OBS usa a mesma porta **1936** com a chave de ingestão da conta.
-- No PC da própria LAN, use `192.168.1.10` no campo Servidor: o site devolve RTMP local com token, então a 1935 pode ficar fechada para fora sem derrubar você. O domínio público é para quem transmite de fora (RTMPS).
-- O `.exe` antigo continua na 1935/RTMP (modo legado) enquanto ela estiver aberta. Sem o `.exe` novo, não há RTMPS.
-- O certificado do NPM renova sozinho; depois da renovação, reinicie o motor para ele ler a chave nova. Teste de fora com `openssl s_client -connect spartanlive.example.com:1936`.
+- Na LAN: se usar `rtmpEncryption: strict`, configure **Split DNS** no roteador (apontando o `RTMPS_HOST` para o IP interno do servidor) ou Hairpin NAT na `1936`, assim o PC de casa também transmite por RTMPS. Se usar `rtmpEncryption: optional`, o IP interno da LAN usa RTMP `:1935` automaticamente.
+- O cron diário com `./scripts/certbot-dns01.sh renew` só reinicia o `spartan-live-motor` quando o certificado realmente muda. Teste localmente com `openssl s_client -connect 127.0.0.1:1936 -servername <RTMPS_HOST>` e de fora com `openssl s_client -connect <RTMPS_HOST>:1936 -servername <RTMPS_HOST>`.
 
 ### Se o `.exe` não abrir a live
 
@@ -442,7 +451,7 @@ Na atualização de um servidor antigo, o `password.json` vira a senha da primei
 
 ## Segurança
 
-A senha de cada conta é scrypt, com sal próprio, em `users.json`. O cookie de sessão é HttpOnly e carrega o carimbo da senha: trocar ou redefinir a senha derruba as sessões antigas daquela conta. Em HTTPS ele também é Secure. Oito senhas erradas no mesmo IP bloqueiam esse IP por 5 minutos.
+A senha de cada conta é scrypt, com sal próprio, em `users.json`. O cookie de sessão é HttpOnly e carrega o carimbo da senha: trocar ou redefinir a senha derruba as sessões antigas daquela conta. Em HTTPS ele também é Secure. Oito senhas erradas no mesmo IP bloqueiam esse IP por 5 minutos — isso vale tanto para login, troca de senha, primeiro acesso e emissão de token quanto para todas as rotas de credenciais do publicador (`/api/thumb`, `/api/stop`, `/api/switch`, `/api/claim`, `/api/viewers` e `/api/share`).
 
 A chave OBS é sorteada com 32 bytes, fica em `users.json` como hash SHA-256 para
 autenticar e também criptografada para o dono poder usar **Visualizar**. Ela não é a
@@ -451,13 +460,13 @@ tem validade configurável (padrão 7 dias, até 1 ano ou permanente) e o reset 
 admin revoga a chave. Publicar com OBS exige a mesma proteção de RTMPS da 1936; a 1935
 fica para a LAN.
 
-Para transmitir de fora, use RTMPS. O `.exe` novo recebe do login um token curto de publicação e o comando do `ffmpeg` não carrega a senha. O `.exe` antigo usa senha só no modo legado (RTMP 1935). O login e os avisos nunca caem para HTTP em domínio público. O `.env` fica `600`. A API do NPM entrega a chave privada de certificados customizados para qualquer admin: apague contas temporárias e não guarde chaves em arquivo/chat.
+Para transmitir de fora, use RTMPS. O `.exe` novo recebe do login um token curto de publicação e o comando do `ffmpeg` não carrega a senha. O `.exe` antigo usa senha só no modo legado (RTMP 1935). O login e os avisos nunca caem para HTTP em domínio público. O `.env` e o `certs/cloudflare.ini` ficam `600`. A API do NPM entrega a chave privada de certificados customizados para qualquer admin: apague contas temporárias e não guarde chaves em arquivo/chat.
 
-`X-Forwarded-For` só é aceito quando o pedido chega de um proxy local. Acesso direto na 8097 não escolhe o próprio IP.
+`X-Forwarded-For` e `X-Forwarded-Host` só são aceitos quando o pedido chega de um proxy confiável (gateway do container, loopback ou lista `TRUSTED_PROXIES` no `.env`). Acesso direto na 8097 não escolhe o próprio IP nem o host. O endpoint interno `/api/mtx-auth` recusa qualquer requisição com `X-Forwarded-For` ou vinda de IP público (`403`) e aplica rate-limit de publicação por `body.ip` (IP real do cliente RTMP), evitando que tentativas externas bloqueiem outros transmissores ou as chamadas internas de leitura/API do site.
 
 O HLS e a lista exigem sessão de uma conta com senha. Publicar, parar, trocar de tela, enviar a miniatura e o compartilhamento com convidados exigem a conta de quem transmite, e o caminho publicado tem que ser `<sala>/<conta>` (ou `<conta>` na principal). A publicação por OBS usa a chave de ingestão da conta, conferida em `/api/mtx-auth`; ela não substitui a sessão de quem assiste. A credencial única antiga (`PUBLISH_USER` / `PUBLISH_PASSWORD`) não existe mais. O `.exe` novo usa um token curto de publicação (a senha não vai no `ffmpeg`); o `.exe` antigo com conta ainda publica por RTMP 1935 enquanto essa porta estiver aberta. O nome da live só aceita o mesmo conjunto do apelido. O visitante do link usa o mesmo cookie, com o prazo do convite ou longo no permanente, e não troca a senha nem baixa o programa. Os convites ficam em `guest.json`, no volume `spartan-viewer`, por sala, com temporário e permanente separados. Em cada pedido o servidor confere o código do cookie contra esse arquivo (acesso 2 ou 3) e aplica a caixa correspondente do programa. A limpeza das miniaturas usa todas as lives ativas, não só as que o convidado pode ver, para um visitante sem permissão não apagar a foto dos outros.
 
-Ficam fora do git: `.env`, `motor/mediamtx.yml`, `publisher/publish.json`, `publisher/dist/`, `publisher/ffmpeg/`, `publisher/build/`, `download/`, `.vscode/` e o `NOTAS-futuro.md` (anotações locais, quando existir).
+Ficam fora do git: `.env`, `certs/`, `motor/mediamtx.yml`, `publisher/publish.json`, `publisher/dist/`, `publisher/ffmpeg/`, `publisher/build/`, `download/`, `.vscode/` e o `NOTAS-futuro.md` (anotações locais, quando existir).
 
 ## Testes
 
@@ -471,6 +480,6 @@ cd site
 node --test
 ```
 
-Os testes do site sobem um servidor de verdade numa porta livre, com `users.json` e `guest.json` numa pasta temporária, e não tocam no volume do Docker. A suíte do OBS cobre geração/revogação da chave, as duas opções de URL, o caminho da conta, a sala permitida e o compartilhamento. Hoje são **131 testes do site** e **66 do programa**.
+Os testes do site sobem um servidor de verdade numa porta livre, com `users.json` e `guest.json` numa pasta temporária, e não tocam no volume do Docker. As suítes cobrem contas, salas, OBS (geração/revogação da chave, as duas opções de URL, caminho da conta, sala permitida e compartilhamento) e segurança (`security-http.test.mjs`: bloqueio de proxy em `/api/mtx-auth`, rate-limit por `body.ip` e bloqueio após 8 falhas nas rotas do publicador). Hoje são **134 testes do site** e **66 do programa**.
 
 Os testes do programa trocam o `log_path` para uma pasta temporária, apagada no fim: o `spartan.log` de `%APPDATA%\SpartanLive` fica intocado, sem as recusas 401/429/500 e os avisos de captura parada que a suíte provoca de propósito.

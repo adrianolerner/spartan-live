@@ -5,7 +5,12 @@ if (-not (Test-Path "publish.json")) {
   Copy-Item "publish.json.example" "publish.json"
   Write-Host "Criei publish.json a partir do publish.json.example (host em branco, porta 1935)."
 }
-python -m pip install --user -r requirements.txt
+$venvPy = Join-Path $PSScriptRoot ".venv\Scripts\python.exe"
+if (-not (Test-Path $venvPy)) {
+  Write-Host "Criando ambiente virtual em publisher\.venv..."
+  python -m venv .venv
+}
+& $venvPy -m pip install --only-binary=:all: -r requirements.txt
 $extra = @(
   "--exclude-module", "tkinter",
   "--exclude-module", "PySide6.QtQml",
@@ -23,8 +28,8 @@ if (Test-Path "ffmpeg\LICENSE.txt") {
   $extra += "--add-data"
   $extra += "ffmpeg\LICENSE.txt;."
 }
-python -m PyInstaller --noconfirm --onefile --windowed --name SpartanLive --icon "..\assets\Spartan-Live.ico" --add-data "..\assets\Spartan-Live.ico;." --add-data "..\assets\Spartan-Live-ON.ico;." --add-data "..\assets\aguardando-nova-tela.jpg;." --add-binary "ffmpeg\ffmpeg.exe;." --add-data "publish.json;." @extra --collect-all pyaudiowpatch --collect-all soxr --distpath dist --workpath build spartan_live.py
-python stamp_icon.py "dist\SpartanLive.exe" "..\assets\Spartan-Live.ico"
+& $venvPy -m PyInstaller --noconfirm --onefile --windowed --name SpartanLive --icon "..\assets\Spartan-Live.ico" --add-data "..\assets\Spartan-Live.ico;." --add-data "..\assets\Spartan-Live-ON.ico;." --add-data "..\assets\aguardando-nova-tela.jpg;." --add-binary "ffmpeg\ffmpeg.exe;." --add-data "publish.json;." @extra --collect-all pyaudiowpatch --collect-all soxr --distpath dist --workpath build spartan_live.py
+& $venvPy stamp_icon.py "dist\SpartanLive.exe" "..\assets\Spartan-Live.ico"
 
 Write-Host "Pronto: dist\SpartanLive.exe"
 

@@ -82,17 +82,19 @@ chmod +x *.sh
 ```
 
 O endereço local sai no final: `http://IP-DA-MAQUINA:8097`. Na instalação nova, o admin
-é `spartan` e a senha inicial aparece uma vez no log:
+é `spartan` e a senha inicial aparece uma vez ao gerar/consultar a conta:
 
 ```sh
-docker compose logs spartan-live-site | grep 'Senha inicial'
+docker compose exec -T spartan-live-site node /app/admin-cli.mjs list
 ```
 
-Para domínio próprio, HTTPS/RTMPS, firewall, salas, atualização e backup, siga a
-[documentação técnica](docs/tecnico.md).
+Para domínio próprio, Docker Hub, HTTPS/RTMPS com DNS-01, firewall, salas, atualização e backup,
+siga o [guia de deploy](DEPLOY.md) e a [documentação técnica](docs/tecnico.md).
 
 ## 📚 Documentação
 
+- **[Guia de deploy em produção](DEPLOY.md)** — imagem no Docker Hub (`albiesek/spartan-live`),
+  Cloudflare, proxy reverso (NPM), RTMPS wildcard via DNS-01 e renovação automática.
 - **[Documentação técnica completa](docs/tecnico.md)** — instalação, `.env`, servidor,
   programa Windows, rede, salas, RTMPS, OBS, preferências, contas, segurança, testes e
   diagnóstico.
@@ -102,13 +104,16 @@ Para domínio próprio, HTTPS/RTMPS, firewall, salas, atualização e backup, si
 
 ## 🔒 Segurança
 
-- `.env`, `motor/mediamtx.yml`, `publisher/publish.json` e os dados de contas ficam fora
+- `.env`, `certs/`, `motor/mediamtx.yml`, `publisher/publish.json` e os dados de contas ficam fora
   do git; cada instalação gera seus próprios segredos.
 - As senhas são guardadas com scrypt; as sessões são assinadas e caem ao trocar a senha.
+- Todas as rotas de credenciais (login, troca de senha, primeiro acesso, token e comandos do
+  publicador) aplicam bloqueio por IP após 8 falhas; o webhook `/api/mtx-auth` aceita apenas
+  a rede privada do Docker (sem `X-Forwarded-For`) e limita tentativas por IP real do cliente RTMP.
 - A chave OBS é uma credencial de publicação: fica criptografada para o dono usar
   **Visualizar**, tem validade configurável e pode ser revogada a qualquer momento.
-- Para transmitir de fora, use **RTMPS na 1936**. A porta 1935 sem criptografia fica só
-  para a LAN e para o `.exe` antigo em transição.
+- Para transmitir de fora, use **RTMPS na 1936** (preferencialmente `rtmpEncryption: strict`).
+  A porta 1935 sem criptografia fica só para a LAN e nunca deve ser exposta na internet.
 
 ---
 
