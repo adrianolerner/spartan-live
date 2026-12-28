@@ -1789,6 +1789,37 @@ class PublisherTests(unittest.TestCase):
         )
         self.assertEqual(notify_targets("", "login"), [])
 
+    def test_servidor_inicial_usa_padrao_do_publish_json_e_respeita_config_salvo(self):
+        from spartan_live import default_server_host, initial_server_host
+
+        publish = {"host": "https://live.exemplo.com/rpg", "port": 1935}
+        self.assertEqual(default_server_host(publish), "live.exemplo.com")
+        self.assertEqual(initial_server_host({}, publish), "live.exemplo.com")
+        self.assertEqual(initial_server_host({"host": ""}, publish), "live.exemplo.com")
+        self.assertEqual(initial_server_host({"host": "192.168.1.7"}, publish), "192.168.1.7")
+        self.assertEqual(initial_server_host({}, {"host": ""}), "")
+
+    def test_historico_servidores_sem_duplicata_e_preserva_padrao(self):
+        from spartan_live import merge_server_history
+
+        hist = merge_server_history(
+            ["192.168.1.7", "https://LIVE.EXEMPLO.COM/", "outro.net"],
+            current="https://novo.exemplo.com/sala",
+            default_host="live.exemplo.com",
+        )
+        self.assertEqual(hist, ["novo.exemplo.com", "192.168.1.7", "LIVE.EXEMPLO.COM", "outro.net"])
+
+        # Mesmo ao estourar o limite, o servidor padrão original continua acessível no histórico.
+        capped = merge_server_history(
+            ["s1.net", "s2.net", "s3.net", "s4.net"],
+            current="s0.net",
+            default_host="live.exemplo.com",
+            limit=3,
+        )
+        self.assertEqual(len(capped), 3)
+        self.assertEqual(capped[0], "s0.net")
+        self.assertIn("live.exemplo.com", capped)
+
 
 if __name__ == "__main__":
     unittest.main()

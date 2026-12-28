@@ -4333,9 +4333,9 @@ class _ChoicePopup(QFrame):
 
 
 class _MenuPopup(QFrame):
-    """Menu do botão Conta: duas linhas curtas, fecha ao clicar fora."""
+    """Menu curto que fecha ao clicar fora (Conta, histórico de servidores)."""
 
-    def __init__(self, items, field, fg, accent, line):
+    def __init__(self, items, field, fg, accent, line, width=210):
         super().__init__(None, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint | Qt.WindowType.NoDropShadowWindowHint)
         self.setStyleSheet(
             f"QFrame {{ background-color: {field}; border: 1px solid {line}; border-radius: 10px; }}"
@@ -4353,7 +4353,7 @@ class _MenuPopup(QFrame):
             )
             item.mousePressEvent = lambda _ev, cmd=command: self._pick(cmd)
             layout.addWidget(item)
-        self.setFixedWidth(210)
+        self.setFixedWidth(max(180, int(width)))
 
     def _pick(self, command):
         self.hide()
@@ -5160,6 +5160,53 @@ def parse_server(value):
         if re.fullmatch(r"[a-z0-9_-]{2,32}", candidate or ""):
             room = candidate
     return host, room
+
+
+MAX_HOST_HISTORY = 10
+
+
+def default_server_host(publish):
+    """Servidor padrão embutido em publish.json, quando existir."""
+    if not isinstance(publish, dict):
+        return ""
+    return clean_host(publish.get("host") or "", "")
+
+
+def initial_server_host(settings, publish):
+    """Servidor inicial do campo: usa o salvo no config.json ou cai para o padrão do .exe."""
+    saved = clean_host((settings or {}).get("host") or "", "") if isinstance(settings, dict) else ""
+    return saved or default_server_host(publish)
+
+
+def merge_server_history(saved_history, current="", default_host="", limit=MAX_HOST_HISTORY):
+    """Monta histórico sem repetição, preservando sempre o servidor padrão do .exe."""
+    out = []
+    seen = set()
+
+    def add(raw):
+        host = clean_host(raw or "", "")
+        if not host:
+            return
+        key = host.lower()
+        if key in seen:
+            return
+        seen.add(key)
+        out.append(host)
+
+    add(current)
+    if isinstance(saved_history, list):
+        for item in saved_history:
+            add(item)
+    default_clean = clean_host(default_host or "", "")
+    add(default_clean)
+
+    cap = max(1, int(limit or MAX_HOST_HISTORY))
+    if len(out) > cap:
+        trimmed = out[:cap]
+        if default_clean and default_clean.lower() not in {x.lower() for x in trimmed}:
+            trimmed[-1] = default_clean
+        out = trimmed
+    return out
 
 
 def rtmp_url(publish, nick):
@@ -6315,7 +6362,15 @@ class App(QWidget):
         self.nick = _QtVar(clean_nick(self.settings.get("nick", "")))
         secret, self._secret_rewrite = stored_secret(self.settings)
         self.password = _QtVar(secret)
-        self.host = _QtVar(clean_host(self.settings.get("host") or "", ""))
+        self._default_host = default_server_host(self.publish)
+        initial_host = initial_server_host(self.settings, self.publish)
+        self.host = _QtVar(initial_host)
+        self._host_history = merge_server_history(
+            self.settings.get("host_history"),
+            current=initial_host,
+            default_host=self._default_host,
+        )
+        self._host_popup = None
         self.restream = _QtVar(str(self.settings.get("restream") or ""))
         chosen = parse_quality(self.settings.get("quality"), self.settings.get("fps"))
         self.quality = _QtVar(chosen[0])
@@ -6459,7 +6514,30 @@ class App(QWidget):
             if host_entry.text() != str(self.host._value or "")
             else None,
         )
+        self.host_entry = host_entry
         host_bar.addWidget(host_entry, 1)
+        self.host_history_btn = QPushButton("▾", host_row)
+        self.host_history_btn.setFixedSize(36, 36)
+        self.host_history_btn.setFont(QFont("Segoe UI", 11))
+        self.host_history_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.host_history_btn.setToolTip("Histórico de servidores usados")
+        self.host_history_btn.setStyleSheet(
+            f"""
+            QPushButton {{
+                background-color: {self.field}; color: {self.fg};
+                border: 1px solid #343434; border-radius: 8px; padding: 0px;
+            }}
+            QPushButton:hover {{
+                background-color: #2e2e2e; border-color: {self.accent};
+            }}
+            QPushButton:disabled {{
+                color: #666666; background-color: #1b1b1b;
+            }}
+            """
+        )
+        self.host_history_btn.clicked.connect(self._open_host_history)
+        self.host_history_btn.setEnabled(bool(self._host_history))
+        host_bar.addWidget(self.host_history_btn, 0)
         host_vbox.addWidget(host_row)
         self.host_box = host_box
         self._content_layout.addWidget(host_box)
@@ -7218,6 +7296,7 @@ class App(QWidget):
             saved_idx = 0
         secret = str(self.password.get() if hasattr(self, "password") else "")
         host, link_room = parse_server(self.host.get())
+        self._remember_host(host)
         room = str(getattr(self, "_room_id", "") or link_room or "")
         data = {
             "nick": clean_nick(self.nick.get()),
@@ -7225,6 +7304,7 @@ class App(QWidget):
             # Sair apaga. O antigo "password" em texto puro não é mais escrito.
             "password_enc": protect_secret(secret),
             "host": host,
+            "host_history": list(getattr(self, "_host_history", []) or []),
             "room": room,
             "site": bool(self.site_check.isChecked()) if hasattr(self, "site_check") else True,
             "restream": clean_restream_url(self.restream.get()) if hasattr(self, "restream") else "",
@@ -7265,9 +7345,65 @@ class App(QWidget):
             return
         self.start()
 
+    def _remember_host(self, raw_host):
+        self._host_history = merge_server_history(
+            getattr(self, "_host_history", []),
+            current=raw_host,
+            default_host=getattr(self, "_default_host", ""),
+        )
+        btn = getattr(self, "host_history_btn", None)
+        if btn is not None:
+            btn.setEnabled(bool(self._host_history) and not self.running)
+
+    def _open_host_history(self):
+        history = merge_server_history(
+            getattr(self, "_host_history", []),
+            current="",
+            default_host=getattr(self, "_default_host", ""),
+        )
+        self._host_history = history
+        if not history:
+            return
+        old = getattr(self, "_host_popup", None)
+        if old is not None:
+            try:
+                old.close()
+            except Exception:
+                pass
+            self._host_popup = None
+        default_key = str(getattr(self, "_default_host", "") or "").lower()
+
+        def _choose(value):
+            self.host.set(value)
+            entry = getattr(self, "host_entry", None)
+            if entry is not None:
+                entry.setFocus()
+
+        items = [
+            (
+                f"{item} (padrão)" if default_key and item.lower() == default_key else item,
+                (lambda v=item: _choose(v)),
+            )
+            for item in history
+        ]
+        entry = getattr(self, "host_entry", None)
+        btn = getattr(self, "host_history_btn", None)
+        width = 240
+        if entry is not None:
+            width = max(240, entry.width() + (btn.width() + 8 if btn is not None else 0))
+        popup = _MenuPopup(items, self.field, self.fg, self.accent, "#3a3a3a", width=width)
+        if entry is not None:
+            popup.move(entry.mapToGlobal(QPoint(0, max(1, entry.height() + 2))))
+        self._host_popup = popup
+        popup.show()
+
     def _set_dest_enabled(self, on):
         if hasattr(self, "site_check"):
             self.site_check.setEnabled(on)
+        if hasattr(self, "host_entry") and self.host_entry is not None:
+            self.host_entry.setEnabled(on)
+        if hasattr(self, "host_history_btn") and self.host_history_btn is not None:
+            self.host_history_btn.setEnabled(bool(on and getattr(self, "_host_history", [])))
         if hasattr(self, "restream_check"):
             self.restream_check.setEnabled(on)
         if hasattr(self, "restream_entry") and self.restream_entry is not None:
@@ -7536,6 +7672,7 @@ class App(QWidget):
         if state == "ok":
             self._account_role = str(result.get("role") or "")
             self._login_host = clean_host(self.host.get(), "")
+            self._remember_host(self._login_host)
             self._rtmps_host = str(result.get("rtmpsHost") or "").strip()
             self._rtmps_port = int(result.get("rtmpsPort") or 1936)
             self._rtmps = bool(self._rtmps_host)
